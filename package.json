@@ -1,0 +1,33 @@
+{
+  "name": "civ7-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Sid Meier's Civilization VII — dual CDP + FireTuner bridge for AI coaching and autonomous play.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AmanThuL/civ7-mcp.git"
+  },
+  "homepage": "https://github.com/AmanThuL/civ7-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/AmanThuL/civ7-mcp/issues"
+  },
+  "scripts": {
+    "mcp": "tsx src/mcp/index.ts",
+    "mcp:readonly": "CIV7_MCP_READ_ONLY=1 tsx src/mcp/index.ts",
+    "probe": "tsx src/mcp/cli-probe.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.1",
+    "tsx": "4.19.2",
+    "typescript": "5.7.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
