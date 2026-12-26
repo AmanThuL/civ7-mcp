@@ -23,6 +23,10 @@ const YIELD_SHORT: Record<string, string> = {
   YIELD_DIPLOMACY: 'Inf',
 };
 
+export function fenceJson(value: unknown): string {
+  return `\`\`\`json\n${JSON.stringify(value, null, 2).replace(/`/g, '\\u0060')}\n\`\`\``;
+}
+
 const fmtNum = (v: unknown): string => {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '?';
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
@@ -379,7 +383,7 @@ export function narrateVictory(d: any): string {
 export function narratePendingChoices(d: any): string {
   const keys = Object.keys(d ?? {});
   if (!keys.length) return '# Pending Choices\n- None.';
-  return `# Pending Choices\n\`\`\`json\n${JSON.stringify(d, null, 2)}\n\`\`\``;
+  return `# Pending Choices\n${fenceJson(d)}`;
 }
 
 export function narrateTurnTransition(before: any, after: any): string {
@@ -432,7 +436,7 @@ export function narrateTurnTransition(before: any, after: any): string {
 export function narrateActionResult(label: string, res: any): string {
   if (!res || res.ok === false) {
     const reasons = Array.isArray(res?.reasons) ? res.reasons.join('; ') : res?.error || 'Action rejected';
-    return `FAILED: ${label} — ${reasons}\n\`\`\`json\n${JSON.stringify(res, null, 2)}\n\`\`\``;
+    return `FAILED: ${label} — ${reasons}\n${fenceJson(res)}`;
   }
-  return `OK: ${label}\n\`\`\`json\n${JSON.stringify(res, null, 2)}\n\`\`\``;
+  return `OK: ${label}\n${fenceJson(res)}`;
 }

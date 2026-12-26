@@ -1,5 +1,8 @@
 // Fog-filtered macro geography summaries derived from revealed map plots.
 import { describePlace, hexSteps } from './where';
+import { makeHelpers } from '../runtime/globals.js';
+
+const cleanText: (value: unknown) => string = makeHelpers({}).plain;
 
 const WATER = /^TERRAIN_(COAST|OCEAN)/;
 // Plot tuple layout: [x, y, seen, terrain, feature, resource, owner, yields]
@@ -13,7 +16,7 @@ function grid(s: any) {
   const height: number = s.meta?.grid?.height ?? 0;
   const plots = new Map<string, Plot>();
   for (const p of (s.map?.plots ?? []) as Plot[]) plots.set(`${p[0]},${p[1]}`, p);
-  const name = (t: string | null | undefined) => (t ? s.names?.[t] ?? t : '');
+  const name = (t: string | null | undefined) => (t ? (s.names?.[t] !== undefined ? cleanText(s.names[t]) : t) : '');
   const dist = (a: { x: number; y: number }, b: { x: number; y: number }) =>
     hexSteps(a.x, a.y, b.x, b.y, width).distance;
   const neighbours = (x: number, y: number) =>
@@ -220,11 +223,11 @@ export function expansionCandidates(s: any, radius = 3) {
     const rivals = [
       ...(s.foreign?.cities ?? [])
         .filter((c: any) => !independentIds.has(c.owner))
-        .map((c: any) => ({ label: `${c.name ?? 'Foreign city'} (P${c.owner})`, x: c.x, y: c.y })),
+        .map((c: any) => ({ label: `${c.name ? cleanText(c.name) : 'Foreign city'} (P${c.owner})`, x: c.x, y: c.y })),
       ...(s.independents ?? [])
         .filter((i: any) => typeof i.x === 'number')
         .map((i: any) => ({
-          label: `${i.name} (${i.kind === 'city-state' ? 'city-state' : 'independent'}${i.relation === 'HOSTILE' ? ', hostile' : ''})`,
+          label: `${cleanText(i.name)} (${i.kind === 'city-state' ? 'city-state' : 'independent'}${i.relation === 'HOSTILE' ? ', hostile' : ''})`,
           x: i.x,
           y: i.y,
         })),
@@ -241,7 +244,7 @@ export function expansionCandidates(s: any, radius = 3) {
       distanceToCity: (s.cities ?? []).length ? Math.min(...s.cities.map((c: any) => g.dist(c, site))) : null,
       newResources: [...new Set(newRes)],
       wonders: (s.map?.naturalWonders ?? []).filter((w: any) => g.dist(site, w) <= radius).map((w: any) => g.name(w.type)),
-      volcanoes: (s.map?.volcanoes ?? []).filter((v: any) => v.active && g.dist(site, v) <= 2).map((v: any) => v.name),
+      volcanoes: (s.map?.volcanoes ?? []).filter((v: any) => v.active && g.dist(site, v) <= 2).map((v: any) => cleanText(v.name)),
       rivals,
       unexplored: area - near.length,
       coastal: g.neighbours(site.x, site.y).some(n => {
@@ -272,7 +275,7 @@ export function resourceSummary(s: any) {
     owned: ownedTypes.map(t => g.name(t)),
     missing: [...missing.values()].sort((a, b) => a.distance - b.distance),
     slots: (s.cities ?? []).map((c: any) => ({
-      city: c.name,
+      city: cleanText(c.name),
       used: c.resourceSlots?.assigned?.length ?? null,
       cap: c.resourceSlots?.cap ?? null,
     })),
@@ -299,7 +302,7 @@ export function militarySituation(s: any) {
     const others = foreignArmy.filter((u: any) => !hostile(u) && g.dist(c, u) <= 4);
     const guards = ownArmy.filter((u: any) => g.dist(c, u) <= 3);
     const d = c.defense;
-    return `${c.name}: def ${d ? `${d.hp}/${d.maxHp}${d.besieged ? ' BESIEGED' : ''}` : '?'} | hostile within 4t: ${enemies.length} (str ${sum(enemies)})${
+    return `${cleanText(c.name)}: def ${d ? `${d.hp}/${d.maxHp}${d.besieged ? ' BESIEGED' : ''}` : '?'} | hostile within 4t: ${enemies.length} (str ${sum(enemies)})${
       others.length ? ` | other foreign within 4t: ${others.length} (str ${sum(others)})` : ''
     } | own guards within 3t: ${guards.length} (str ${sum(guards)})`;
   });
@@ -318,15 +321,18 @@ export function militarySituation(s: any) {
       p.relationship === 'PLAYER_RELATIONSHIP_HOSTILE'
         ? 'formal war'
         : 'surprise war (war-support penalty)';
+    const reasons = Array.isArray(p.canDeclareWar?.reasons)
+      ? p.canDeclareWar.reasons.map((r: unknown) => cleanText(r)).filter(Boolean)
+      : [];
     const stance = p.atWar
       ? 'AT WAR'
       : p.canDeclareWar?.success
         ? `can declare war (${warKind})`
-        : `cannot declare war${p.canDeclareWar?.reasons?.length ? ` (${p.canDeclareWar.reasons.join('; ')})` : ''}`;
+        : `cannot declare war${reasons.length ? ` (${reasons.join('; ')})` : ''}`;
     const military = p.legacyScores ? Object.entries(p.legacyScores).find(([k]) => /MILITARY/.test(k)) : null;
     return `${g.name(p.leader)}: ${stance}, rel ${p.relationshipLevel ?? '?'} | ${
       closest
-        ? `nearest city ${closest.tc.name ?? '?'} is ${closest.d}t ${bearing(closest.c.x, closest.c.y, closest.tc.x, closest.tc.y, g.width)} of ${closest.c.name}`
+        ? `nearest city ${closest.tc.name ? cleanText(closest.tc.name) : '?'} is ${closest.d}t ${bearing(closest.c.x, closest.c.y, closest.tc.x, closest.tc.y, g.width)} of ${cleanText(closest.c.name)}`
         : 'no cities revealed'
     } | visible units within 8t: ${army.length} (str ${sum(army)})${military ? ` | military legacy ${military[1]}` : ''}`;
   });
@@ -334,7 +340,7 @@ export function militarySituation(s: any) {
     .filter((i: any) => typeof i.x === 'number')
     .map((i: any) => {
       const d = (s.cities ?? []).length ? Math.min(...s.cities.map((c: any) => g.dist(c, i))) : null;
-      return { name: i.name, kind: i.kind, relation: i.relation, distance: d };
+      return { name: cleanText(i.name), kind: i.kind, relation: i.relation, distance: d };
     })
     .sort((a: any, b: any) => (a.distance ?? 99) - (b.distance ?? 99));
   return { own, cities, neighbours, independents };

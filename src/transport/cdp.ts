@@ -46,6 +46,7 @@ export class CdpTransport implements GameTransport {
     let list: Array<Record<string, unknown>>;
     try {
       const res = await fetch(`http://${this.host}:${this.port}/json/list`, {
+        redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
@@ -64,11 +65,18 @@ export class CdpTransport implements GameTransport {
       throw new TransportError(`UI Debugger at ${this.host}:${this.port} returned no debuggable pages.`, 'cdp');
     }
     const target = list.find(t => typeof t.webSocketDebuggerUrl === 'string') ?? list[0];
+    const fallbackUrl = `ws://${this.host}:${this.port}/devtools/page/${String(target.id ?? 0)}`;
     if (typeof target.webSocketDebuggerUrl === 'string') {
-      return target.webSocketDebuggerUrl;
+      try {
+        const parsed = new URL(target.webSocketDebuggerUrl);
+        if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
+          return `${parsed.protocol}//${this.host}:${this.port}${parsed.pathname}${parsed.search}`;
+        }
+      } catch {
+        // Fall through to /devtools/page/<id> fallback
+      }
     }
-    const id = target.id ?? 0;
-    return `ws://${this.host}:${this.port}/devtools/page/${String(id)}`;
+    return fallbackUrl;
   }
 
   private async evalOnce<T>(expression: string, opts: EvalOptions): Promise<T> {

@@ -153,7 +153,7 @@ export const UNIT_ACTION_HANDLERS = {
       remove_from_army: { kind: 'cmd', type: 'UNITCOMMAND_REMOVE_FROM_ARMY', params: hasTarget ? { X: args.targetX, Y: args.targetY } : noTarget },
     };
 
-    const spec = OP_MAP[action];
+    const spec = Object.prototype.hasOwnProperty.call(OP_MAP, action) ? OP_MAP[action] : null;
     if (!spec) {
       h.fail(`Unknown unit action "${action}". Allowed: ${Object.keys(OP_MAP).concat(['delete', 'make_trade_route']).join(', ')}`);
     }

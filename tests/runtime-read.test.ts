@@ -135,3 +135,28 @@ test('SENTRY/OPERATION units are not ready, canTransition requires isAgeOver, an
   const dip = await runRead(g, 'read-state', 'diplomacy');
   assert.equal(dip.events[0].id, 9001);
 });
+
+test('overview, strategicMap, and diplomacy clean raw game text and failure reasons', async () => {
+  const g = fakeGame();
+  g.Game.getTurnDate = () => '[B]2000 BC[/B]\x00\x1b';
+  g.Players.get(1).name = '[B]Leader\x00 Beta[/B]\x1b `rival`';
+  g.Players.get(0).Diplomacy.canDeclareWarOn = () => ({
+    Success: false,
+    FailureReasons: ['[icon:war]Already\x00 at war\x1b', ' [B]Truce[/B]\nactive '],
+  });
+  g.Players.get(11).name = '[B]Raw\x00 Tribe[/B]\x1b';
+  g.Game.IndependentPowers.independentName = () => {
+    throw new Error('no localized name');
+  };
+
+  const ov = await runRead(g, 'read-state', 'overview');
+  assert.equal(ov.meta.date, '2000 BC');
+
+  const strat = await runRead(g, 'read-state', 'strategicMap');
+  assert.equal(strat.players[0].name, 'Leader Beta `rival`');
+  assert.deepEqual(strat.players[0].canDeclareWar.reasons, ['Already at war', 'Truce active']);
+
+  const dip = await runRead(g, 'read-state', 'diplomacy');
+  const indep = dip.independents.find((i: any) => i.id === 11);
+  assert.equal(indep.name, 'Raw Tribe');
+});

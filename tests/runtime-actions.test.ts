@@ -113,3 +113,210 @@ test('empire actions set research/policies, guard war declaration and load_game,
   assert.equal(endOk.ended, true);
   assert.equal(g.Game.turn, 11);
 });
+
+test('war confirmation checks resolved actionTypeName and DECLARE_WAR op without matching bare WAR', () => {
+  const g = createMutableFakeGame();
+  g.PlayerOperationTypes.DECLARE_WAR = 777;
+  g.Game.Diplomacy.getProjectDataForUI = () => [
+    { actionTypeName: 'DIPLOMACY_ACTION_FORMAL_WAR', operationType: 10, actionType: 1 },
+    { actionTypeName: 'DIPLOMACY_ACTION_SURPRISE_WAR', operationType: 11, actionType: 2 },
+    { actionTypeName: 'DIPLOMACY_ACTION_HOSTILE_MOVE', operationType: 777, actionType: 3 },
+    { actionTypeName: 'DIPLOMACY_ACTION_SEND_REWARD', operationType: 12, actionType: 4 },
+    { actionTypeName: 'DIPLOMACY_ACTION_WARM_WELCOME', operationType: 13, actionType: 5 },
+  ];
+
+  for (const subAction of ['DIPLOMACY_ACTION_FORMAL_WAR', 'DIPLOMACY_ACTION_SURPRISE_WAR', 'DIPLOMACY_ACTION_HOSTILE_MOVE']) {
+    const before = g.opsLog.length;
+    const blocked = run(g, 'actions-empire', 'diplomaticAction', { action: 'start_action', targetPlayerId: 1, subAction });
+    assert.equal(blocked.ok, false, `${subAction} must require confirm=true`);
+    assert.match(blocked.reasons.join(' '), /confirm=true/);
+    assert.equal(g.opsLog.length, before, `${subAction} must not send operation without confirm`);
+    const allowed = run(g, 'actions-empire', 'diplomaticAction', { action: 'start_action', targetPlayerId: 1, subAction, confirm: true });
+    assert.equal(allowed.ok, true, `${subAction} must succeed with confirm=true`);
+  }
+
+  // Numeric enum 777 must STILL treat string-valued war operationTypes as war
+  g.Game.Diplomacy.getProjectDataForUI = () => [
+    { actionTypeName: 'DIPLOMACY_ACTION_HOSTILE_MOVE', operationType: 'PLAYEROPERATION_DECLARE_WAR', actionType: 6 },
+    { actionTypeName: 'DIPLOMACY_ACTION_PRESS_CLAIM', operationType: 'DECLARE_WAR', actionType: 7 },
+  ];
+  for (const subAction of ['DIPLOMACY_ACTION_HOSTILE_MOVE', 'DIPLOMACY_ACTION_PRESS_CLAIM']) {
+    const before = g.opsLog.length;
+    const blocked = run(g, 'actions-empire', 'diplomaticAction', { action: 'start_action', targetPlayerId: 1, subAction });
+    assert.equal(blocked.ok, false, `${subAction} must require confirm=true when enum is numeric 777`);
+    assert.match(blocked.reasons.join(' '), /confirm=true/);
+    assert.equal(g.opsLog.length, before, `${subAction} must not send operation without confirm`);
+    const allowed = run(g, 'actions-empire', 'diplomaticAction', { action: 'start_action', targetPlayerId: 1, subAction, confirm: true });
+    assert.equal(allowed.ok, true, `${subAction} must succeed with confirm=true`);
+  }
+
+  // Case where PlayerOperationTypes.DECLARE_WAR is absent and project uses fallback string op
+  delete g.PlayerOperationTypes.DECLARE_WAR;
+  g.Game.Diplomacy.getProjectDataForUI = () => [
+    { actionTypeName: 'DIPLOMACY_ACTION_HOSTILE_MOVE', operationType: 'DECLARE_WAR', actionType: 3 },
+    { actionTypeName: 'DIPLOMACY_ACTION_SEND_REWARD', operationType: 12, actionType: 4 },
+    { actionTypeName: 'DIPLOMACY_ACTION_WARM_WELCOME', operationType: 13, actionType: 5 },
+  ];
+  const fallbackBlocked = run(g, 'actions-empire', 'diplomaticAction', { action: 'start_action', targetPlayerId: 1, subAction: 'DIPLOMACY_ACTION_HOSTILE_MOVE' });
+  assert.equal(fallbackBlocked.ok, false);
+  assert.match(fallbackBlocked.reasons.join(' '), /confirm=true/);
+
+  // Bare "WAR" inside unrelated words must NOT trigger war confirmation
+  const rewardOk = run(g, 'actions-empire', 'diplomaticAction', { action: 'start_action', targetPlayerId: 1, subAction: 'DIPLOMACY_ACTION_SEND_REWARD' });
+  assert.equal(rewardOk.ok, true);
+  const warmOk = run(g, 'actions-empire', 'diplomaticAction', { action: 'start_action', targetPlayerId: 1, subAction: 'DIPLOMACY_ACTION_WARM_WELCOME' });
+  assert.equal(warmOk.ok, true);
+});
+
+test('save_game requires confirm=true only for named overwrite, while quicksave works without confirm', () => {
+  const g = createMutableFakeGame();
+
+  const quickOk = run(g, 'actions-empire', 'saveGame', { quick: true, overwrite: true });
+  assert.equal(quickOk.ok, true);
+  assert.equal(g.savedFiles.length, 1);
+
+  const normalOk = run(g, 'actions-empire', 'saveGame', { name: 'Slot1', overwrite: false });
+  assert.equal(normalOk.ok, true);
+  assert.equal(g.savedFiles.length, 2);
+
+  const overwriteBlocked = run(g, 'actions-empire', 'saveGame', { name: 'Slot1', overwrite: true });
+  assert.equal(overwriteBlocked.ok, false);
+  assert.equal(overwriteBlocked.action, 'save_game');
+  assert.match(overwriteBlocked.reasons.join(' '), /confirm=true/);
+  assert.equal(g.savedFiles.length, 2, 'Network.saveGame must not be called when overwrite lacks confirm');
+
+  const overwriteOk = run(g, 'actions-empire', 'saveGame', { name: 'Slot1', overwrite: true, confirm: true });
+  assert.equal(overwriteOk.ok, true);
+  assert.equal(g.savedFiles.length, 3);
+  assert.equal(g.savedFiles[2].Overwrite, true);
+});
+
+test('load_game rejects traversal, absolute, backslash, drive prefix, and control chars while passing valid paths unchanged', () => {
+  const g = createMutableFakeGame();
+  const badNames = [
+    '/etc/passwd',
+    '//server/share/save.Civ7Save',
+    '../secret.Civ7Save',
+    'Single/../../secret.Civ7Save',
+    'Single/..',
+    '..',
+    'Single\\save.Civ7Save',
+    'C:save.Civ7Save',
+    'C:/Saves/save.Civ7Save',
+    'D:\\Saves\\save.Civ7Save',
+    'bad\x00.Civ7Save',
+    'bad\n.Civ7Save',
+    'bad.Civ7Save\r',
+    '\tbad.Civ7Save',
+    'bad\x1b.Civ7Save',
+    'bad\x7f.Civ7Save',
+  ];
+  for (const fileName of badNames) {
+    const res = run(g, 'actions-empire', 'loadGame', { fileName, confirm: true });
+    assert.equal(res.ok, false, `must reject ${JSON.stringify(fileName)}`);
+  }
+  assert.equal(g.loadedFiles.length, 0, 'Network.loadGame must not be called for invalid names');
+
+  const goodNames = [
+    'MySave.Civ7Save',
+    'Single/MySave.Civ7Save',
+    'Single/auto/AutoSave_0001.Civ7Save',
+    'My..Save.Civ7Save',
+    '日本語/café.Civ7Save',
+  ];
+  for (const fileName of goodNames) {
+    const res = run(g, 'actions-empire', 'loadGame', { fileName, confirm: true });
+    assert.equal(res.ok, true, `must allow ${JSON.stringify(fileName)}`);
+  }
+  assert.deepEqual(g.loadedFiles.map((f: any) => f.FileName), goodNames);
+});
+
+test('prototype keys are rejected as unknown options in unitOrder and captured_city', () => {
+  const g = createMutableFakeGame();
+  for (const bad of ['constructor', 'toString', 'valueOf', '__proto__']) {
+    assert.throws(
+      () => run(g, 'actions-units', 'unitOrder', { unit: 1, action: bad }),
+      /Unknown unit action/,
+    );
+    const cap = run(g, 'actions-empire', 'resolveChoice', { kind: 'captured_city', city: 'Roma', option: bad, confirm: true });
+    assert.equal(cap.ok, false);
+    assert.match(cap.reasons.join(' '), /Unknown captured_city option/);
+  }
+  assert.equal(g.opsLog.length, 0);
+});
+
+test('formatSavePath converts Windows separators to forward slashes accepted by load_game', async () => {
+  const path = await import('node:path');
+  const { formatSavePath } = await import('../src/mcp/service');
+  const g = createMutableFakeGame();
+
+  const rel = formatSavePath(
+    'C:\\Users\\Player\\AppData\\Local\\Saves',
+    'C:\\Users\\Player\\AppData\\Local\\Saves\\Single\\auto\\AutoSave_0001.Civ7Save',
+    path.win32,
+  );
+  assert.equal(rel, 'Single/auto/AutoSave_0001.Civ7Save');
+  const loaded = run(g, 'actions-empire', 'loadGame', { fileName: rel, confirm: true });
+  assert.equal(loaded.ok, true);
+  assert.equal(g.loadedFiles[0].FileName, 'Single/auto/AutoSave_0001.Civ7Save');
+
+  // loadGame itself must still reject raw backslash paths unchanged
+  const rawWin = run(g, 'actions-empire', 'loadGame', { fileName: 'Single\\auto\\AutoSave_0001.Civ7Save', confirm: true });
+  assert.equal(rawWin.ok, false);
+  assert.equal(g.loadedFiles.length, 1);
+
+  assert.equal(
+    formatSavePath('C:\\Saves', 'C:\\Saves\\Root.Civ7Save', path.win32),
+    'Root.Civ7Save',
+  );
+  assert.equal(
+    formatSavePath('/home/player/Saves', '/home/player/Saves/Single/Game.Civ7Save', path.posix),
+    'Single/Game.Civ7Save',
+  );
+});
+
+test('plain() replaces control chars with spaces, preserves backticks, caps at 2000 with ellipsis, and preserves unicode/emoji', async () => {
+  const { makeHelpers } = await import('../src/runtime/globals.js');
+  const h = makeHelpers({});
+  assert.equal(h.plain('[B]Hello[/B] `world`\x00\x07\x1b!'), 'Hello `world` !');
+  assert.equal(h.plain('A\u0007B'), 'A B');
+  assert.notEqual(h.plain('A\u0007B'), h.plain('AB'));
+  assert.notEqual(h.plain('A`B'), h.plain("A'B"));
+  assert.equal(h.plain('line1\nline2\tline3'), 'line1 line2 line3');
+  assert.equal(h.plain('café 日本語 🌍'), 'café 日本語 🌍');
+  const exact = 'a'.repeat(2000);
+  assert.equal(h.plain(exact), exact);
+  const long = 'a'.repeat(2005);
+  const capped = h.plain(long);
+  assert.equal(capped.length, 2000);
+  assert.ok(capped.endsWith('…'));
+  const longEmoji = `${'a'.repeat(1998)}🌍end`;
+  const cappedEmoji = h.plain(longEmoji);
+  assert.ok(cappedEmoji.length <= 2000);
+  assert.ok(cappedEmoji.endsWith('…'));
+  assert.ok(!/[\uD800-\uDBFF]…$/.test(cappedEmoji), 'must not leave lone high surrogate before ellipsis');
+
+  // Name lookups must not conflate backtick and apostrophe names
+  const g = {
+    Cities: {},
+    GameInfo: {
+      TestItems: [
+        { ItemType: 'ITEM_TICK', Name: 'A`B' },
+        { ItemType: 'ITEM_APOS', Name: "A'B" },
+      ],
+    },
+  };
+  const h2 = makeHelpers(g);
+  const fakePlayer = {
+    Cities: {
+      getCities: () => [
+        { id: { id: 1 }, name: 'A`B' },
+        { id: { id: 2 }, name: "A'B" },
+      ],
+    },
+  };
+  assert.equal(h2.ownCity(fakePlayer, "A'B").id.id, 2);
+  assert.equal(h2.ownCity(fakePlayer, 'A`B').id.id, 1);
+  assert.equal((h2.resolveTableItem('TestItems', 'ItemType', "A'B") as any)?.ItemType, 'ITEM_APOS');
+  assert.equal((h2.resolveTableItem('TestItems', 'ItemType', 'A`B') as any)?.ItemType, 'ITEM_TICK');
+});

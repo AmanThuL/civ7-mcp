@@ -164,7 +164,7 @@ export const READ_HANDLERS = {
         turn: g.Game.turn,
         age: ageType,
         ageName: h.text(h.safe(() => g.GameInfo.Ages.lookup(g.Game.age).Name, ageType)),
-        date: h.safe(() => g.Game.getTurnDate(), null),
+        date: h.safe(() => { const d = g.Game.getTurnDate(); return d === null || d === undefined ? null : h.text(d); }, null),
         difficulty: h.typeName('Difficulties', game.difficultyType, 'DifficultyType'),
         difficultyName: h.text(game.difficultyName || h.safe(() => g.GameInfo.Difficulties.lookup(game.difficultyType).Name, '')),
         speed: h.typeName('GameSpeeds', game.gameSpeedType, 'GameSpeedType'),
@@ -602,12 +602,16 @@ export const READ_HANDLERS = {
       const p = g.Players.get(id);
       const rel = h.safe(() => me.Diplomacy.getRelationshipEnum(id), null);
       const canWar = h.safe(() => me.Diplomacy.canDeclareWarOn(id), null);
+      const warReasons = canWar && (
+        (Array.isArray(canWar.FailureReasons) && canWar.FailureReasons.length) ||
+        (typeof canWar.FailureReasons === 'string' && canWar.FailureReasons)
+      ) ? h.failureReasons(canWar) : [];
       return {
-        id, name: p.name, leader: tn('Leaders', p.leaderType, 'LeaderType'),
+        id, name: h.text(p.name), leader: tn('Leaders', p.leaderType, 'LeaderType'),
         atWar: h.safe(() => Boolean(me.Diplomacy.isAtWarWith(id)), false),
         relationship: h.enumName(g.DiplomacyPlayerRelationships, rel),
         relationshipLevel: h.safe(() => me.Diplomacy.getRelationshipLevel(id), null),
-        canDeclareWar: { success: Boolean(canWar && canWar.Success), reasons: (canWar && canWar.FailureReasons) || [] },
+        canDeclareWar: { success: Boolean(canWar && canWar.Success), reasons: warReasons },
         legacyScores: Object.fromEntries(legacyList.map(lp => [lp, h.safe(() => p.LegacyPaths.getScore(lp), null)])),
       };
     });
@@ -863,7 +867,7 @@ export const READ_HANDLERS = {
       independents.push({
         id,
         kind: p.isMinor ? 'city-state' : 'independent',
-        name: h.safe(() => h.text(g.Game.IndependentPowers.independentName(id)), p.name),
+        name: h.safe(() => h.text(g.Game.IndependentPowers.independentName(id)), h.text(p.name)),
         relation: p.isIndependent ? h.enumName(g.IndependentRelationship, h.safe(() => g.Game.IndependentPowers.getIndependentRelationship(id, meId), null)) : null,
         suzerain: suz === -1 ? null : (suz === meId || h.met(me, meId, suz) ? suz : 'unmet'),
         canBefriend: h.safe(() => Boolean(p.Influence.canBeBefriended), null),

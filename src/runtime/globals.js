@@ -24,7 +24,17 @@ export function makeHelpers(g) {
   };
   const fail = message => { throw new Error(message); };
   const idOf = cid => (cid && typeof cid === 'object' ? cid.id : cid);
-  const plain = value => String(value ?? '').replace(/\[(icon|TIP|style|B|N|\/TIP|\/B|\/style)(:[^\]]*)?\]/gi, '').replace(/\s+/g, ' ').trim();
+  const plain = value => {
+    const cleaned = String(value ?? '')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, ' ')
+      .replace(/\[(icon|TIP|style|B|N|\/TIP|\/B|\/style)(:[^\]]*)?\]/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length <= 2000) return cleaned;
+    let cut = cleaned.slice(0, 1999);
+    if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+    return `${cut}…`;
+  };
   const text = key => {
     if (key === undefined || key === null || key === '') return '';
     return g.Locale && typeof g.Locale.compose === 'function' ? plain(g.Locale.compose(key)) : plain(key);

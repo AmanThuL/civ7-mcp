@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
+  fenceJson,
   narrateActionResult,
   narrateCities,
   narrateCityGrowth,
@@ -44,6 +45,12 @@ const DESTRUCTIVE: ToolAnnotations = {
   destructiveHint: true,
   idempotentHint: false,
   openWorldHint: false,
+};
+
+const SCREENSHOT: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  openWorldHint: true,
 };
 
 function okText(text: string): CallToolResult {
@@ -394,18 +401,20 @@ export function createCiv7McpServer(service: Civ7Service, config: McpConfig): Mc
     () => safeTool(async () => okJson(await service.listSaves())),
   );
 
-  server.registerTool(
-    'capture_screen',
-    {
-      description: 'Read-only. Capture a macOS screenshot (PNG) for optional visual inspection.',
-      annotations: READ_ONLY,
-    },
-    () =>
-      safeTool(async () => {
-        const shot = await service.captureScreen();
-        return { content: [{ type: 'image', data: shot.base64, mimeType: shot.mimeType }] };
-      }),
-  );
+  if (config.enableScreenshot) {
+    server.registerTool(
+      'capture_screen',
+      {
+        description: 'Opt-in (CIV7_MCP_ENABLE_SCREENSHOT=1). Captures the entire screen, including other visible apps, and sends the PNG image to the AI client (macOS only).',
+        annotations: SCREENSHOT,
+      },
+      () =>
+        safeTool(async () => {
+          const shot = await service.captureScreen();
+          return { content: [{ type: 'image', data: shot.base64, mimeType: shot.mimeType }] };
+        }),
+    );
+  }
 
   // =========================================================================
   // Action & lifecycle tools (only registered when NOT in read-only coach mode)
@@ -478,7 +487,7 @@ export function createCiv7McpServer(service: Civ7Service, config: McpConfig): Mc
           target_y: z.number().int().optional(),
           confirm: z.boolean().optional().describe('Required true for destructive actions like delete.'),
         },
-        annotations: MUTATING,
+        annotations: DESTRUCTIVE,
       },
       ({ unit, action, target_x, target_y, confirm }) =>
         safeTool(async () =>
@@ -779,7 +788,7 @@ export function createCiv7McpServer(service: Civ7Service, config: McpConfig): Mc
           secondary_target_id: z.number().int().optional(),
           confirm: z.boolean().optional().describe('Required true for war declaration or cancelling an alliance.'),
         },
-        annotations: MUTATING,
+        annotations: DESTRUCTIVE,
       },
       ({ action, target_player_id, sub_action, secondary_target_id, confirm }) =>
         safeTool(async () =>
@@ -808,7 +817,7 @@ export function createCiv7McpServer(service: Civ7Service, config: McpConfig): Mc
           city: z.union([z.number().int(), z.string()]).optional().describe('Used for captured_city keep/raze/liberate.'),
           confirm: z.boolean().optional().describe('Required true for destructive choices (raze/liberate).'),
         },
-        annotations: MUTATING,
+        annotations: DESTRUCTIVE,
       },
       ({ kind, option, city, confirm }) =>
         safeTool(async () =>
@@ -866,7 +875,7 @@ export function createCiv7McpServer(service: Civ7Service, config: McpConfig): Mc
           }
           return okText(
             `TURN NOT ENDED${res.interrupted ? ' (interrupted by screen/event)' : res.timedOut ? ' (timed out waiting for next turn)' : ' (blockers remain)'}\n` +
-            `\`\`\`json\n${JSON.stringify({ blockers: res.blockers ?? [] }, null, 2)}\n\`\`\``,
+            fenceJson({ blockers: res.blockers ?? [] }),
           );
         }),
     );
@@ -874,15 +883,16 @@ export function createCiv7McpServer(service: Civ7Service, config: McpConfig): Mc
     server.registerTool(
       'save_game',
       {
-        description: 'Save the current Civ 7 match via Network.saveGame.',
+        description: 'Save the current Civ 7 match via Network.saveGame. Overwriting a named save (overwrite=true with quick=false) discards the existing save and requires confirm=true.',
         inputSchema: {
           name: z.string().optional().describe('Custom save name (sanitized to [a-zA-Z0-9_-]).'),
           quick: z.boolean().optional().describe('Use quicksave slot (default false).'),
           overwrite: z.boolean().optional(),
+          confirm: z.boolean().optional().describe('Required true when overwrite=true on a named save.'),
         },
-        annotations: MUTATING,
+        annotations: DESTRUCTIVE,
       },
-      ({ name, quick, overwrite }) =>
+      ({ name, quick, overwrite, confirm }) =>
         safeTool(async () =>
           okText(
             narrateActionResult(
@@ -891,6 +901,7 @@ export function createCiv7McpServer(service: Civ7Service, config: McpConfig): Mc
                 name,
                 quick: quick ?? false,
                 overwrite: overwrite ?? false,
+                confirm: confirm ?? false,
               }),
             ),
           ),

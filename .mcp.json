@@ -2,7 +2,7 @@
   "mcpServers": {
     "civ7": {
       "command": "npx",
-      "args": ["tsx", "src/mcp/index.ts"]
+      "args": ["--no-install", "tsx", "src/mcp/index.ts"]
     }
   }
 }

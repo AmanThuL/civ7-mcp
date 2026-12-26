@@ -30,6 +30,19 @@ export type DiaryEntry = {
   reflections: DiaryReflections;
 };
 
+const MAX_REFLECTION_LEN = 4000;
+
+function cleanReflection(value: string): string {
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= MAX_REFLECTION_LEN) return cleaned;
+  let cut = cleaned.slice(0, MAX_REFLECTION_LEN);
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return cut;
+}
+
 const slug = (s: unknown) => String(s ?? 'unknown').replace(/[^\p{L}\p{N}_-]/gu, '-');
 
 export function diaryFilePath(dir: string, leader: unknown, mapSeed: unknown): string {
@@ -63,7 +76,10 @@ export async function appendDiaryEntry(
     civic: snap.civic ?? null,
     legacyScores: snap.legacyScores ?? {},
     reflections: Object.fromEntries(
-      Object.entries(reflections).filter(([, v]) => typeof v === 'string' && v.trim().length > 0),
+      Object.entries(reflections)
+        .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length > 0)
+        .map(([k, v]) => [k, cleanReflection(v)])
+        .filter(([, v]) => v.length > 0),
     ),
   };
   await fs.appendFile(file, `${JSON.stringify(entry)}\n`, 'utf8');
@@ -114,7 +130,9 @@ export function formatDiaryEntries(entries: DiaryEntry[]): string {
     lines.push(`- Gold: ${e.gold ?? '?'} | Influence: ${e.influence ?? '?'} | Settlements: ${e.settlements}/${e.settlementCap ?? '?'} | Explored: ${e.exploredPct}% | Age: ${e.agePoints ?? '?'}/${e.ageMax ?? '?'}`);
     lines.push(`- Tech: ${e.tech ?? 'none'} | Civic: ${e.civic ?? 'none'}`);
     for (const [k, v] of Object.entries(e.reflections ?? {})) {
-      lines.push(`- ${k}: ${v}`);
+      if (typeof v !== 'string') continue;
+      const cleaned = cleanReflection(v);
+      if (cleaned) lines.push(`- ${k}: ${cleaned}`);
     }
   }
   return lines.join('\n');

@@ -8,6 +8,7 @@ export type McpConfig = {
   cdpPort: number;
   tunerPort: number;
   readOnly: boolean;
+  enableScreenshot: boolean;
   enableRawJs: boolean;
   diaryDir: string;
   endTurnTimeoutMs: number;
@@ -35,6 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
     cdpPort: envPort(env.CIV7_MCP_CDP_PORT, 9444),
     tunerPort: envPort(env.CIV7_MCP_TUNER_PORT, 4318),
     readOnly: envBool(env.CIV7_MCP_READ_ONLY),
+    enableScreenshot: envBool(env.CIV7_MCP_ENABLE_SCREENSHOT),
     enableRawJs: envBool(env.CIV7_MCP_ENABLE_RAW_JS),
     diaryDir: env.CIV7_MCP_DIARY_DIR?.trim() || path.join(os.homedir(), '.civ7-mcp', 'diary'),
     endTurnTimeoutMs: Number(env.CIV7_MCP_END_TURN_TIMEOUT_MS) || 60_000,

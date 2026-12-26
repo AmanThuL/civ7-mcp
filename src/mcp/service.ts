@@ -11,6 +11,29 @@ import type { McpConfig } from './config';
 
 const execFileAsync = promisify(execFile);
 
+export function formatSavePath(
+  savesRoot: string,
+  fullPath: string,
+  pathImpl: Pick<typeof path, 'relative'> = path,
+): string {
+  return pathImpl.relative(savesRoot, fullPath).replace(/\\/g, '/');
+}
+
+export function maskHomePath(
+  targetPath: string,
+  homedir: string,
+  platform: NodeJS.Platform = process.platform,
+  pathImpl: Pick<typeof path, 'sep'> = platform === 'win32' ? path.win32 : path,
+): string {
+  const home = homedir.replace(/[\\/]+$/, '');
+  if (!home) return targetPath;
+  const cmpTarget = platform === 'win32' ? targetPath.toLowerCase() : targetPath;
+  const cmpHome = platform === 'win32' ? home.toLowerCase() : home;
+  return cmpTarget === cmpHome || cmpTarget.startsWith(cmpHome + pathImpl.sep)
+    ? `~${targetPath.slice(home.length)}`
+    : targetPath;
+}
+
 function resolveSavesRoot(): string {
   if (process.platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -160,7 +183,7 @@ export class Civ7Service {
           const st = await fs.stat(full).catch(() => null);
           if (st) {
             entries.push({
-              path: path.relative(savesRoot, full),
+              path: formatSavePath(savesRoot, full),
               size: st.size,
               mtime: st.mtime.toISOString(),
             });
@@ -170,20 +193,24 @@ export class Civ7Service {
     };
     await walk(savesRoot, 0);
     entries.sort((a, b) => b.mtime.localeCompare(a.mtime));
-    return { root: savesRoot, saves: entries.slice(0, 60) };
+    const root = maskHomePath(savesRoot, os.homedir());
+    return { root, saves: entries.slice(0, 60) };
   }
 
   async captureScreen() {
     if (process.platform !== 'darwin') {
       throw new Error('capture_screen currently supports macOS (screencapture) only.');
     }
-    const tmpFile = path.join(os.tmpdir(), `civ7-mcp-${Date.now()}.png`);
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'civ7-mcp-'));
+    const tmpFile = path.join(tmpDir, 'screen.png');
     try {
-      await execFileAsync('screencapture', ['-x', '-t', 'png', tmpFile]);
+      await execFileAsync('/usr/sbin/screencapture', ['-x', '-t', 'png', tmpFile], {
+        timeout: 15_000,
+      });
       const data = await fs.readFile(tmpFile);
       return { mimeType: 'image/png' as const, base64: data.toString('base64') };
     } finally {
-      await fs.rm(tmpFile, { force: true }).catch(() => undefined);
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 

@@ -51,18 +51,37 @@ function tryReadFrame(buf: Buffer): { opcode: number; text: string; rest: Buffer
   return { opcode, text: payload.toString('utf8'), rest: buf.subarray(offset + maskLen + len) };
 }
 
-export async function startFakeDebugger(answer: (expression: string) => unknown | Promise<unknown>) {
+export type FakeDebuggerOptions = {
+  advertiseUrl?: (port: number) => string;
+  acceptedPath?: string;
+};
+
+export async function startFakeDebugger(
+  answer: (expression: string) => unknown | Promise<unknown>,
+  options: FakeDebuggerOptions = {},
+) {
   const sockets = new Set<Duplex>();
   const server = http.createServer((_req, res) => {
     const port = (server.address() as any).port;
+    const webSocketDebuggerUrl = options.advertiseUrl
+      ? options.advertiseUrl(port)
+      : `ws://127.0.0.1:${port}/devtools/page/0`;
     res.setHeader('content-type', 'application/json');
     res.end(
       JSON.stringify([
-        { id: '0', type: 'page', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/0` },
+        { id: '0', type: 'page', webSocketDebuggerUrl },
       ]),
     );
   });
   server.on('upgrade', (req, socket) => {
+    if (options.acceptedPath) {
+      const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+      if (reqPath !== options.acceptedPath) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
     sockets.add(socket);
     const accept = createHash('sha1')
       .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')

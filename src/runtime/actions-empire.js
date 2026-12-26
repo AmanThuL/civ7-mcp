@@ -201,6 +201,17 @@ export const EMPIRE_ACTION_HANDLERS = {
       if (!proj) return { ok: false, action, subAction: sub, targetPlayerId: targetId, reasons: [`Diplomatic action "${sub}" is not currently offered for player ${targetId}`] };
       const opType = proj.operationType
         ?? (/DECLARE_WAR/i.test(proj.actionTypeName) ? (g.PlayerOperationTypes ? g.PlayerOperationTypes.DECLARE_WAR : 'PLAYEROPERATION_DECLARE_WAR') : null);
+      const declareWarOp = g.PlayerOperationTypes && g.PlayerOperationTypes.DECLARE_WAR !== undefined
+        ? g.PlayerOperationTypes.DECLARE_WAR
+        : null;
+      const isWarAction =
+        /DECLARE_WAR|FORMAL_WAR|SURPRISE_WAR/i.test(String(proj.actionTypeName || '')) ||
+        opType === 'PLAYEROPERATION_DECLARE_WAR' ||
+        opType === 'DECLARE_WAR' ||
+        (declareWarOp !== null && opType === declareWarOp);
+      if (isWarAction && !args.confirm) {
+        return { ok: false, action, subAction: proj.actionTypeName, targetPlayerId: targetId, reasons: ['Declaring war is destructive. Pass confirm=true to proceed.'] };
+      }
       if (!opType) return { ok: false, action, subAction: proj.actionTypeName, targetPlayerId: targetId, reasons: ['Project listing is missing operationType'] };
       const dArgs = { Amount: 1, Player1: meId, Player2: targetId, Type: proj.actionType ?? h.hashOf(proj.actionTypeName) };
       if (Number.isInteger(args.secondaryTargetId)) dArgs.ID2 = args.secondaryTargetId;
@@ -295,7 +306,7 @@ export const EMPIRE_ACTION_HANDLERS = {
     if (kind === 'captured_city') {
       const DIRECTIVES = { liberate: 0, liberate_founder: 0, liberate_previous: 1, keep: 2, raze: 3, liberate_city_state: 4 };
       const key = option.toLowerCase();
-      if (!(key in DIRECTIVES)) {
+      if (!Object.prototype.hasOwnProperty.call(DIRECTIVES, key)) {
         return { ok: false, kind, option, reasons: [`Unknown captured_city option "${option}". Use keep, raze, liberate, liberate_founder, liberate_previous, or liberate_city_state.`] };
       }
       if (key !== 'keep' && !args.confirm) {
@@ -399,6 +410,10 @@ export const EMPIRE_ACTION_HANDLERS = {
       g.Network.saveGame(params);
       return { ok: true, quick: true, fileName: params.FileName };
     }
+    const overwrite = Boolean(args.overwrite);
+    if (overwrite && !args.confirm) {
+      return { ok: false, action: 'save_game', reasons: ['Overwriting an existing save discards it. Pass confirm=true to proceed.'] };
+    }
     const rawName = String(args.name || `MCP_T${g.Game.turn}_${Date.now()}`).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 64);
     const params = {
       Location: g.SaveLocations ? g.SaveLocations.LOCAL_STORAGE : 0,
@@ -406,7 +421,7 @@ export const EMPIRE_ACTION_HANDLERS = {
       Type: h.safe(() => g.GameStateStorage.getGameConfigurationSaveType(), 0),
       ContentType: g.SaveFileTypes ? g.SaveFileTypes.GAME_STATE : 0,
       FileName: rawName,
-      Overwrite: Boolean(args.overwrite),
+      Overwrite: overwrite,
     };
     g.Network.saveGame(params);
     return { ok: true, quick: false, fileName: rawName };
@@ -417,8 +432,22 @@ export const EMPIRE_ACTION_HANDLERS = {
     if (!args.confirm) {
       return { ok: false, action: 'load_game', reasons: ['Loading a save discards unsaved progress. Pass confirm=true to proceed.'] };
     }
-    const fileName = String(args.fileName || '').trim();
+    const rawFileName = String(args.fileName ?? '');
+    const fileName = rawFileName.trim();
     if (!fileName) h.fail('fileName is required');
+    if (
+      /[\u0000-\u001f\u007f-\u009f]/.test(rawFileName) ||
+      fileName.includes('\\') ||
+      fileName.startsWith('/') ||
+      /^[a-zA-Z]:/.test(fileName) ||
+      fileName.split('/').includes('..')
+    ) {
+      return {
+        ok: false,
+        action: 'load_game',
+        reasons: ['Invalid save file name: absolute paths, ".." path segments, backslashes, drive prefixes, and control characters are not allowed.'],
+      };
+    }
     g.Network.loadGame({
       Location: g.SaveLocations ? g.SaveLocations.LOCAL_STORAGE : 0,
       LocationCategories: g.SaveLocationCategories ? g.SaveLocationCategories.NORMAL : 0,
